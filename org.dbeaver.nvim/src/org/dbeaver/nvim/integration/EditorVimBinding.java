@@ -156,11 +156,17 @@ public final class EditorVimBinding {
             // grid 0: nvim picks the window; row/col = the mouse cell position
             int cellRow = Math.max(0, e.y / Math.max(1, text.getLineHeight()));
             int cellCol = Math.max(0, e.x / Math.max(1, charWidth()));
+            // Neovim owns wheel semantics. Letting SWT scroll as well would
+            // apply every notch twice and make cursor-only reveal fight the
+            // nvim viewport, so suppress the native default when forwarding.
+            e.doit = false;
             for (int i = 0; i < units; i++) {
+                // nvim's modifier argument is a string; empty means none.
+                // "0" is rejected (Invalid modifier: 0).
                 session.callNoThrow("nvim_input_mouse", "wheel", action,
-                        "0", 0L, (long) cellRow, (long) cellCol);
+                        "", 0L, (long) cellRow, (long) cellCol);
             }
-            pullNvimCursor(); // the painted cursor follows nvim's scrolled cursor
+            pullNvimWheelView(session);
         };
         this.blockPainter = e -> {
             try {
@@ -740,6 +746,48 @@ public final class EditorVimBinding {
         });
     }
 
+    /**
+     * Wheel scroll: apply nvim's cursor AND topline as one view. Nvim moves
+     * the cursor only when it would otherwise leave the viewport (top while
+     * scrolling down, bottom while scrolling up); mirroring both values
+     * preserves that behavior exactly instead of independently scrolling SWT.
+     */
+    private void pullNvimWheelView(NvimSession session) {
+        BufferBinding b = binding;
+        if (b == null || text.isDisposed() || detached) {
+            return;
+        }
+        NvimCore.get().executor().execute(() -> {
+            try {
+                Object[] cur = (Object[]) session.call("nvim_win_get_cursor", 0L);
+                Object rawView = session.eval("winsaveview()");
+                if (!(rawView instanceof java.util.Map<?, ?> view)
+                        || !(view.get("topline") instanceof Number top)) {
+                    return;
+                }
+                int row1 = ((Number) cur[0]).intValue();
+                int col = ((Number) cur[1]).intValue();
+                int topIndex = Math.max(0, top.intValue() - 1);
+                env.ui(() -> {
+                    if (text.isDisposed() || detached) {
+                        return;
+                    }
+                    ourScroll = true;
+                    try {
+                        text.setTopIndex(Math.min(topIndex, text.getLineCount() - 1));
+                    } finally {
+                        ourScroll = false;
+                    }
+                    // paintCursorAt's showSelection is now a no-op: nvim has
+                    // already guaranteed that its cursor is inside this view.
+                    renderNvimCursor(row1, col);
+                });
+            } catch (Exception e) {
+                System.err.println(TAG + " wheel view pull failed: " + e);
+            }
+        });
+    }
+
     /** UI thread; the editor side is gone. */
     public void detached() {
         detached = true;
@@ -832,9 +880,10 @@ public final class EditorVimBinding {
                         return;
                     }
                     try {
-                        s.tryResize(lastSentCols, lastSentRows);
+                        s.tryResizeWindow(cols, rows);
                         if (DEBUG) {
-                            System.err.println(TAG + " grid resized to " + lastSentCols + "x" + lastSentRows);
+                            System.err.println(TAG + " grid resized to " + cols + "x" + rows
+                                    + " text rows");
                         }
                     } catch (Exception e) {
                         System.err.println(TAG + " resize failed: " + e);

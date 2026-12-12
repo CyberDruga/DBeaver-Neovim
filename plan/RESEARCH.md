@@ -188,6 +188,18 @@ the reference for *why* the plan is shaped the way it is. Append new findings
 - `nvim_input` is fire-and-forget (notification); the keys are processed
   asynchronously and act on the **current buffer/window** — integrations
   must switch buffers explicitly (`nvim_set_current_buf`) before feeding keys.
+- `nvim_input_mouse("wheel", action, modifier, grid, row, col)` takes a
+  STRING modifier; no modifiers is `""`, not `"0"`. The latter returns
+  `Invalid modifier: 0` and performs no scrolling. Verified with a 10-row
+  text window and 100-line buffer: top cursor + down gives cursor/topline
+  4/4; middle cursor 25/topline 20 gives 25/23; bottom cursor 29/topline 20
+  + up gives 26/17. NvimIntegrationTest covers all three.
+- `nvim_ui_try_resize(cols, rows)` sizes the whole UI grid, not the text
+  window: the default 10-row UI has winheight(0)=9 because of the status row.
+  `tryResizeWindow` starts at visibleRows+1, measures winheight(0), and
+  applies one delta correction; this also covers user UI layouts instead of
+  hardcoding a statusline assumption. Matching window heights is required
+  for Neovim's wheel boundaries to coincide with StyledText's.
 - UI-externalized widgets arrive as **redraw events inside the "redraw"
   notification**: `[["event_name", [params...]], ...]` batches — e.g.
   `cmdline_show`, `mode_change`, `win_viewport`. Buffer events
@@ -223,3 +235,18 @@ the reference for *why* the plan is shaped the way it is. Append new findings
   visible to X11 window managers; native Wayland has no equivalent external
   retag API. `makeCWrapper` rejects `makeWrapper --run`, so the retag helper
   is launched by a tiny separate `$out/bin/dbeaver` script.
+- **Pure production bundle build (verified Dec 2026)**: all production Java
+  compiles with JDK 21 `--release 21` using
+  `dbeaver-bin/opt/dbeaver/plugins/*.jar` as the classpath. Adding the source
+  manifest, plugin.xml, and icons with `jar cfm` produces a bundle that Nix
+  injects and DBeaver starts/stops successfully (`result/bin/dbeaver --help`).
+  Thus the package does not need Maven, Tycho, network P2 resolution, or the
+  former dummy fallback.
+- **Manifest parsing pitfall**: `cut -d: -f2` truncates
+  `Bundle-SymbolicName: org.dbeaver.nvim;singleton:=true` at the directive's
+  colon. Use `cut -d: -f2-` and then strip `;...`; bundles.info must contain
+  `org.dbeaver.nvim`, not `org.dbeaver.nvim;singleton`.
+- **Desktop integration**: dbeaver-bin supplies
+  `share/applications/dbeaver.desktop` and `share/icons`. Copying that share
+  tree and replacing only the desktop Exec's base-package path preserves the
+  normal DBeaver launcher while pointing it at the plugin-enabled wrapper.

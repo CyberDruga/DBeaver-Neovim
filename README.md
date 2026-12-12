@@ -41,6 +41,11 @@ Status: **early development** — see [plan/MILESTONES.md](plan/MILESTONES.md).
 nix run github:CyberDruga/DBeaver-Neovim
 ```
 
+The flake builds and installs the real plugin automatically—no separate
+Maven build or environment variable is needed. Neovim is included on the
+wrapped executable's PATH, and the package provides the normal DBeaver
+desktop launcher with the plugin already installed.
+
 or in a NixOS configuration:
 
 ```nix

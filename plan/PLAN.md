@@ -48,6 +48,11 @@ remains the visible renderer. No grid rendering, no PTY.
   insert), driven by `mode_change` + cursor redraw events.
 - **Visual selection**: read `getpos('v')` + cursor after each redraw batch →
   `StyledText.setSelection`.
+- **Mouse wheel**: forward `nvim_input_mouse` and suppress the duplicate SWT
+  scroll while a session is available. Pull `nvim_win_get_cursor` together
+  with `winsaveview().topline`, set StyledText's top index first, then paint
+  the cursor. Resize by measured `winheight(0)` so nvim and StyledText have
+  the same top/bottom boundaries.
 - **Cmdline/messages**: `nvim_ui_attach` with `ext_cmdline` + `ext_messages`;
   a small overlay composite at the bottom of `SQLEditorControl` renders
   `:`, `/`, `?` and `msg_show`. `:w` → `editor.doSave()`, `:q` → close editor.
@@ -166,22 +171,28 @@ Key facts (verified):
   The bundle list is `configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`,
   format: `symbolicName,version,relative-or-absolute-path,startLevel,autoStart`.
 
-**`dbeaverWithPlugins { dbeaver ? pkgs.dbeaver-bin, plugins ? [], jvmArgs ? [] }`**
-— the `eclipseWithPlugins` analog:
+**`dbeaverWithPlugins { dbeaver, plugins ? [], autostart ? false, jvmArgs ? [],
+runtimePackages ? [] }`** — the `eclipseWithPlugins` analog:
 
 1. Copy `dbeaver-bin`'s `opt/dbeaver` tree into the new derivation.
 2. Copy each plugin jar into `plugins/`.
 3. Append one line per jar to
    `configuration/org.eclipse.equinox.simpleconfigurator/bundles.info`.
-4. Wrap `bin/dbeaver` like dbeaver-bin does (+ `jvmArgs`).
+4. Wrap `bin/dbeaver` like dbeaver-bin does (+ `jvmArgs` and optional runtime
+   packages such as Neovim on PATH).
+5. Preserve the normal DBeaver desktop file/icons, rewriting only its Exec
+   path to launch the wrapped plugin-enabled installation.
 
 Trade-off: the store is read-only, so runtime p2 installs (Help → Install
 New Software) won't work in the flake build — the flake is the declarative
 replacement.
 
-Plugin jar source: v1 = maven builds the jar on the host, flake consumes
-`org.dbeaver.nvim/target/*.jar`; stretch goal = fully-in-nix Tycho build via
-a fixed-output derivation mirroring the P2 target platform.
+Plugin jar source: the pure flake compiles the checked-in Java sources with
+JDK 21 against the exact Eclipse/JFace/DBeaver API jars shipped by
+`dbeaver-bin`, then adds plugin.xml, icons, and the OSGi manifest. This avoids
+network/P2 resolution in Nix and matches the runtime API version. Maven/Tycho
+remains the development build used by `dbeaver-dev.sh`; the former impure
+`DBEAVER_NVIM_JAR` fallback-to-dummy mechanism is retired.
 
 ## 5. Milestones
 

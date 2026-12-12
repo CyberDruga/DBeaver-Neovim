@@ -12,9 +12,10 @@ done; every milestone ends with something runnable through the flake harness
 - [x] Dummy OSGi bundle (hand-written MANIFEST + logging Activator),
       compiled with plain javac/jdk in a derivation
 - [x] devShell (jdk21, maven, nvim)
-- [x] Acceptance: `nix build .#dbeaver-nvim` succeeds; `bundles.info` in the
-      output contains the dummy line; tree contains the dummy jar
-- [x] Bonus acceptance: `./result/bin/dbeaver -consoleLog` on the author's
+- [x] Acceptance (historical M1a): the injection build succeeded;
+      `bundles.info` contained the dummy line and the tree contained the
+      dummy jar (the current dbeaver-nvim output uses the real plugin)
+- [x] Bonus acceptance (historical M1a): `./result/bin/dbeaver -consoleLog` on the author's
       desktop shows `[DBeaver-Neovim] dummy bundle STARTED - injection works`
       as the first log line; DBeaver UI comes up functional
 
@@ -25,8 +26,9 @@ done; every milestone ends with something runnable through the flake harness
       JavaSE-25, our BREE 21 — see CHANGELOG 2026-12-11 M1b)
 - [x] Bundle `org.dbeaver.nvim` with `SQLEditorAddIn` extension that logs on
       every SQL editor attach
-- [x] Flake consumes the maven-built jar (`DBEAVER_NVIM_JAR` env +
-      `--impure`; deviation from a direct `pluginJar` argument documented)
+- [x] Flake consumes the plugin jar; initially via impure Maven-jar injection,
+      now via a pure JDK 21 build against dbeaver-bin's own API jars (see
+      CHANGELOG 2026-12-12 pure package)
 - [x] Acceptance: `./dbeaver-dev.sh` boots DBeaver; `-consoleLog` shows
       `[org.dbeaver.nvim] bundle started` and
       `[DBeaver-Neovim] attached to SQL editor: Script.sql` when the workspace
@@ -130,6 +132,10 @@ done; every milestone ends with something runnable through the flake harness
 
 ## M6 — Packaging & docs
 
+- [x] Pure flake package builds/injects the real plugin, supplies Neovim on
+      PATH, and installs the normal DBeaver desktop launcher/icons
+- [x] Flake acceptance: `nix build .#dbeaver-nvim` succeeds and
+      `result/bin/dbeaver --help` starts/stops org.dbeaver.nvim
 - [ ] p2 feature + update site (non-Nix users)
 - [ ] README: AI-built disclaimer, install (flake + p2), plugin-taming
       recipe, Lua/command API reference, troubleshooting

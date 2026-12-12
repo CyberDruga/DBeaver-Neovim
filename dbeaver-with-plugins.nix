@@ -11,6 +11,7 @@
 #     plugins = [ someOsgiJar ];       # OSGi bundle jars (derivation or path)
 #     autostart = false;               # startLevel 4 + autostart for injected jars
 #     jvmArgs = [ "-Xmx4096m" ];       # appended to the -vmargs section of dbeaver.ini
+#     runtimePackages = [ pkgs.neovim ]; # extra binaries available on PATH
 #   }
 {
   lib,
@@ -29,6 +30,7 @@
   plugins ? [ ],
   autostart ? false,
   jvmArgs ? [ ],
+  runtimePackages ? [ ],
 }:
 let
   jvmArgsStr = lib.concatStringsSep "\n" jvmArgs;
@@ -72,8 +74,11 @@ stdenvNoCC.mkDerivation {
       # Parse Bundle-SymbolicName / Bundle-Version from the OSGi manifest
       # (unwrapping manifest continuation lines, which start with a space).
       manifest=$(unzip -p "$out/opt/dbeaver/plugins/$jarName" META-INF/MANIFEST.MF | sed 's/^ //' | tr -d '\r')
-      symName=$(echo "$manifest" | grep -m1 '^Bundle-SymbolicName:' | cut -d: -f2 | awk '{print $1}')
-      version=$(echo "$manifest" | grep -m1 '^Bundle-Version:' | cut -d: -f2 | tr -d ' ')
+      # Keep everything after the first colon (singleton:=true contains
+      # another one), then remove OSGi directives from the symbolic name.
+      symName=$(echo "$manifest" | grep -m1 '^Bundle-SymbolicName:' | cut -d: -f2- | awk '{print $1}')
+      symName=''${symName%%;*}
+      version=$(echo "$manifest" | grep -m1 '^Bundle-Version:' | cut -d: -f2- | tr -d ' ')
 
       [ -n "$symName" ] || { echo "no Bundle-SymbolicName in $jarName" >&2; exit 1; }
       [ -n "$version" ] || { echo "no Bundle-Version in $jarName" >&2; exit 1; }
@@ -92,7 +97,7 @@ stdenvNoCC.mkDerivation {
   #    via wrapGAppsHook3, which wraps this script afterwards).
     mkdir -p $out/bin
     makeWrapper $out/opt/dbeaver/dbeaver $out/bin/dbeaver \
-      --prefix PATH : ${openjdk21}/bin \
+      --prefix PATH : ${lib.makeBinPath ([ openjdk21 ] ++ runtimePackages)} \
       --set JAVA_HOME ${openjdk21.home} \
       --add-flags "-nosplash" \
       --prefix LD_LIBRARY_PATH : ${
@@ -102,7 +107,14 @@ stdenvNoCC.mkDerivation {
           webkitgtk_4_1
           glib-networking
         ]
-      }
+       }
+
+    # 5. Keep normal DBeaver desktop integration, but launch this wrapped
+    # installation (with plugins) instead of the unwrapped base package.
+    cp -rL ${dbeaver}/share $out/share
+    chmod -R u+w $out/share
+    substituteInPlace $out/share/applications/dbeaver.desktop \
+      --replace-fail "${dbeaver}/bin/dbeaver" "$out/bin/dbeaver"
 
   '';
 

@@ -1,5 +1,72 @@
 # Implementation changelog
 
+## 2026-12-12 — M5.28: exact Neovim wheel viewport semantics
+
+Follow-up to M5.27: valid wheel input worked, but SWT still scrolled
+natively while the integration pulled only nvim's cursor, so the two views
+could disagree. Wheel events now suppress the native SWT default only when
+a live non-insert nvim session accepts them. pullNvimWheelView reads both
+nvim_win_get_cursor and winsaveview().topline, sets StyledText's top index,
+then renders the cursor; showSelection/reveal consequently has no reason to
+correct the view. This gives the requested Neovim behavior: a top cursor is
+dragged down with the view, a bottom cursor is dragged up, and a middle
+cursor stays on its text line.
+
+Also fixed a one-row boundary mismatch: nvim_ui_try_resize sizes the whole
+UI grid, whose status row makes the default text window one row shorter than
+requested. NvimSession.tryResizeWindow measures winheight(0) and applies a
+delta correction so nvim's text window has the same visible row count as
+StyledText (including non-default user UI layouts). Editor grid sizing and
+the wheel regression harness use this method.
+
+NvimIntegrationTest now covers top+down (1/1→4/4), middle+down
+(25/20→25/23), bottom+up (29/20→26/17), and the measured 10-row window.
+All 6 suites pass. PLAN.md and RESEARCH.md document the viewport model.
+
+## 2026-12-12 — M5.27: mouse wheel reaches Neovim (empty modifier)
+
+User report: the wheel neither dragged the cursor nor scrolled reliably.
+The listener sent nvim_input_mouse's modifier as the string "0". Real-nvim
+probe proved every such call fails with `Invalid modifier: 0`; cursor and
+topline stayed at 1, and the subsequent cursor pull could restore the old
+SWT view. The modifier is now the empty string required by the API.
+
+With that one-argument fix, native SWT scrolling and Neovim's wheel scroll
+agree: in the regression test one wheel-down on a 10-row UI moves both
+cursor and topline from 1 to 4. Native SWT scrolling remains enabled; no
+new viewport-reveal machinery or selection behavior was introduced.
+NvimIntegrationTest now asserts both cursor and winsaveview().topline after
+wheel input. All 6 suites pass. Verified API semantics in RESEARCH.md.
+
+## 2026-12-12 — pure flake package contains the real plugin + normal desktop entry
+
+Fixed both packaging gaps reported after publishing:
+
+- The pure dbeaver-nvim package previously selected dummy-bundle unless
+  DBEAVER_NVIM_JAR was supplied with --impure. It now always builds the real
+  Java sources in a sandboxed JDK 21 derivation against dbeaver-bin's own
+  Eclipse/JFace/DBeaver API jars, adds plugin.xml/icons/MANIFEST.MF, and
+  injects that jar. Maven/Tycho and dbeaver-dev.sh remain the development
+  loop. The dummyBundle output remains only as an injection test artifact.
+- Added runtimePackages to dbeaverWithPlugins; dbeaver-nvim passes Neovim so
+  nvim is available in the package closure and on the wrapped PATH.
+- The wrapper now copies dbeaver-bin's normal share/applications and icons,
+  replacing only dbeaver.desktop's Exec path with the wrapped output. At the
+  maintainer's clarification, this intentionally remains the normal
+  dbeaver-ce desktop app, not a separately branded DBeaver-Neovim launcher.
+- Fixed a latent injector bug exposed by the real manifest: cut -d: -f2
+  truncated Bundle-SymbolicName at singleton:=true. It now keeps everything
+  after the first colon and strips OSGi ;directives, producing the correct
+  org.dbeaver.nvim,0.1.0.qualifier bundles.info entry.
+- Removed the non-derivation dbeaverWithPlugins function from packages; it
+  remains exposed by the overlay. This fixes the flake output schema.
+
+Verified nix flake check, nix build .#dbeaver-nvim, all 6 test suites,
+desktop/icon output, Neovim in the Nix closure, and result/bin/dbeaver --help logging both
+[org.dbeaver.nvim] bundle started and bundle stopped. Updated PLAN.md,
+MILESTONES.md (including superseded dummy/impure acceptance notes),
+RESEARCH.md, and the README installation details.
+
 ## 2026-12-12 — README install URL configured
 
 Replaced the GitHub owner placeholder in the README's nix run command with

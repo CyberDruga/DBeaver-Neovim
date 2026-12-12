@@ -2,7 +2,9 @@ package org.dbeaver.nvim.tests;
 
 import org.dbeaver.nvim.nvim.NvimSession;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -69,7 +71,30 @@ public final class NvimIntegrationTest {
             expect(List.of("hello from nvim"), lines, "input pipeline");
             System.out.println(TAG + " input pipeline ok: " + lines);
 
-            // 4. ext_cmdline: ":" opens cmdline → cmdline_show is a REDRAW
+            // 4. Mouse wheel: modifier must be EMPTY, and the host mirrors
+            // nvim's exact cursor/topline behavior in all three edge cases.
+            List<String> wheelLines = new ArrayList<>();
+            for (int i = 1; i <= 100; i++) {
+                wheelLines.add("line " + i);
+            }
+            session.bufSetLines(buf, 0, -1, wheelLines);
+            session.tryResizeWindow(80, 10);
+            expect(10L, session.eval("winheight(0)"), "visible text window height");
+
+            setWheelView(session, 1, 1); // cursor at top, scrolling down
+            wheel(session, "down");
+            expectWheelView(session, 4, 4, "top cursor dragged down");
+
+            setWheelView(session, 20, 25); // cursor in the middle
+            wheel(session, "down");
+            expectWheelView(session, 25, 23, "middle cursor stays on its line");
+
+            setWheelView(session, 20, 29); // cursor at bottom, scrolling up
+            wheel(session, "up");
+            expectWheelView(session, 26, 17, "bottom cursor dragged up");
+            System.out.println(TAG + " wheel view semantics ok (top/middle/bottom)");
+
+            // 5. ext_cmdline: ":" opens cmdline → cmdline_show is a REDRAW
             // EVENT inside the "redraw" notification (not its own method)
             session.input(":");
             drainRedrawEvent("cmdline_show", 5000);
@@ -95,6 +120,41 @@ public final class NvimIntegrationTest {
             Thread.sleep(50);
         }
         return lines; // last state; caller's expect() will report the mismatch
+    }
+
+    private static void setWheelView(NvimSession session, long topLine, long cursorRow)
+            throws Exception {
+        session.call("nvim_win_set_cursor", 0L, new Object[] { cursorRow, 0L });
+        session.eval("winrestview({'topline': " + topLine + "})");
+    }
+
+    private static void wheel(NvimSession session, String direction) {
+        session.callNoThrow("nvim_input_mouse", "wheel", direction, "",
+                0L, 5L, 1L);
+    }
+
+    /** Polls both values; a stationary cursor must not satisfy the poll early. */
+    private static void expectWheelView(NvimSession session, long wantRow, long wantTop,
+            String what) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        Object[] cursor = null;
+        Object rawView = null;
+        Long top = null;
+        while (System.currentTimeMillis() < deadline) {
+            cursor = (Object[]) session.call("nvim_win_get_cursor", 0L);
+            rawView = session.eval("winsaveview()");
+            if (rawView instanceof Map<?, ?> view
+                    && view.get("topline") instanceof Number n) {
+                top = n.longValue();
+            }
+            if (Objects.equals(wantRow, cursor[0]) && Objects.equals(wantTop, top)) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        failIf(true, what + " expected cursor/topline " + wantRow + "/" + wantTop
+                + " got " + (cursor == null ? null : cursor[0]) + "/" + top
+                + " view=" + rawView);
     }
 
     /** Polls until the wanted notification arrives, logging interleaved ones. */

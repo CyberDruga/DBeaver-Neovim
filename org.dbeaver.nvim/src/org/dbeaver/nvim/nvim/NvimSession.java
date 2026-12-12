@@ -292,6 +292,21 @@ public final class NvimSession implements AutoCloseable {
         call("nvim_ui_try_resize", cols, rows);
     }
 
+    /**
+     * Resizes the attached UI so winheight(0) equals the host's visible text
+     * rows. UI rows also contain status/tab lines (the default UI needs one
+     * more row than the window), so using nvim_ui_try_resize's row count
+     * directly makes nvim's top/bottom wheel boundaries one line different
+     * from StyledText's. One measured correction covers the user's UI layout.
+     */
+    public void tryResizeWindow(long cols, long rows) throws IOException, InterruptedException {
+        long uiRows = Math.max(2, rows + 1);
+        tryResize(cols, uiRows);
+        if (eval("winheight(0)") instanceof Number actual && actual.longValue() != rows) {
+            tryResize(cols, Math.max(2, uiRows + rows - actual.longValue()));
+        }
+    }
+
     /** Sends key sequence to the nvim input queue (fire-and-forget). */
     public void input(String keys) throws IOException {
         rpc.notifyNvim("nvim_input", keys);
