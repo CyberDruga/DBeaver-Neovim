@@ -1,0 +1,13 @@
+# nix outputs
+result
+result-*
+tmp/
+
+# build/editor artifacts
+target/
+*.class
+*.jar.meta
+.idea/
+*.iml
+.vscode/
+.dbeaver-nvim/

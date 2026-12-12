@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>org.dbeaver.nvim</groupId>
+  <artifactId>parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <properties>
+    <!-- Tycho 5.x: needed for JavaSE-25 profile resolution (dbeaver ce/latest
+         bundles are built for Java 25 even though we target BREE 21) -->
+    <tycho.version>5.0.4</tycho.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <maven.compiler.release>21</maven.compiler.release>
+  </properties>
+
+  <repositories>
+    <!-- DBeaver CE bundles: provides org.jkiss.dbeaver.* for Require-Bundle.
+         Note: does NOT carry Eclipse platform bundles (org.eclipse.ui etc.) -->
+    <repository>
+      <id>dbeaver-ce</id>
+      <url>https://dbeaver.io/update/ce/latest/</url>
+      <layout>p2</layout>
+    </repository>
+    <!-- Eclipse platform bundles (org.eclipse.ui, org.eclipse.core.*) -->
+    <repository>
+      <id>eclipse-platform</id>
+      <url>https://download.eclipse.org/releases/latest/</url>
+      <layout>p2</layout>
+    </repository>
+  </repositories>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.eclipse.tycho</groupId>
+        <artifactId>tycho-maven-plugin</artifactId>
+        <version>${tycho.version}</version>
+        <extensions>true</extensions>
+      </plugin>
+      <plugin>
+        <groupId>org.eclipse.tycho</groupId>
+        <artifactId>target-platform-configuration</artifactId>
+        <version>${tycho.version}</version>
+        <configuration>
+          <!-- Build-time ee = 25 so the ce/latest closure (core.resources etc.)
+               resolves; our own manifest stays BREE 21 (runtime dbeaver-bin 26.2.0
+               = openjdk21) and classes are re-targeted to release 21 below. -->
+          <executionEnvironment>JavaSE-25</executionEnvironment>
+          <environments>
+            <environment>
+              <os>linux</os>
+              <ws>gtk</ws>
+              <arch>x86_64</arch>
+            </environment>
+          </environments>
+          <dependency-resolution>
+            <profileProperties>
+              <!-- dbeaver ce/latest bundles are built for JavaSE 25 while our
+                   bundle targets BREE 21 (runtime = dbeaver-bin 26.2.0 on Java 21).
+                   The JavaSE-25 requirement of the *compile-time* bundles is
+                   irrelevant for us; disable the ee capability check. -->
+              <org.eclipse.equinox.p2.disable.require.capability.osgi.ee>true</org.eclipse.equinox.p2.disable.require.capability.osgi.ee>
+            </profileProperties>
+          </dependency-resolution>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+
+  <modules>
+    <module>org.dbeaver.nvim</module>
+  </modules>
+</project>

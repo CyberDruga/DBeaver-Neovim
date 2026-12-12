@@ -1,0 +1,15 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: DBeaver-Neovim
+Bundle-SymbolicName: org.dbeaver.nvim;singleton:=true
+Bundle-Version: 0.1.0.qualifier
+Bundle-Vendor: DBeaver-Neovim
+Bundle-Activator: org.dbeaver.nvim.NvimPlugin
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-ActivationPolicy: lazy
+Require-Bundle: org.eclipse.ui,
+ org.eclipse.core.runtime,
+ org.eclipse.text,
+ org.jkiss.dbeaver.model,
+ org.jkiss.dbeaver.ui.editors.sql
+Import-Package: org.osgi.framework;version="1.10.0"

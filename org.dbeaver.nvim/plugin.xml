@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+  <extension point="org.jkiss.dbeaver.sql.editorAddIns">
+    <addIn
+        id="org.dbeaver.nvim.addin"
+        class="org.dbeaver.nvim.integration.NvimEditorAddIn"/>
+  </extension>
+
+  <extension point="org.eclipse.core.runtime.preferences">
+    <initializer class="org.dbeaver.nvim.settings.NvimPreferenceInitializer"/>
+  </extension>
+
+  <extension point="org.eclipse.ui.preferencePages">
+    <page
+        id="org.dbeaver.nvim.preferences"
+        class="org.dbeaver.nvim.settings.NvimPreferencePage"
+        name="Neovim">
+    </page>
+  </extension>
+
+  <extension point="org.eclipse.ui.commands">
+    <command
+        id="org.dbeaver.nvim.command.toggle"
+        name="Toggle Neovim Editing"
+        description="Switch between neovim and stock DBeaver editing"
+        icon="platform:/plugin/org.dbeaver.nvim/icons/nvim16.png">
+      <state
+          id="org.eclipse.ui.commands.toggleState"
+          class="org.eclipse.ui.handlers.RegistryToggleState:true"/>
+    </command>
+    <!-- vscode-neovim's package.json equivalent: bound chords must be
+         REGISTERED as bindings or the workbench consumes them first -->
+    <command
+        id="org.dbeaver.nvim.send"
+        name="Send keys to Neovim">
+      <commandParameter id="keys" name="keys" optional="false"/>
+    </command>
+  </extension>
+
+  <extension point="org.eclipse.ui.contexts">
+    <!-- Vrapper's pattern: our bindings live in OUR context, activated only
+         while neovim owns the keys (normal/visual) — deactivated in insert,
+         where the stock DBeaver bindings (e.g. Ctrl+V=paste) apply again.
+         Parent = the DBeaver SQL context: deeper than the text-editor scope,
+         so our bindings win conflicts. -->
+    <context
+        id="org.dbeaver.nvim.active"
+        name="Neovim editing active"
+        parentId="org.jkiss.dbeaver.ui.editors.sql">
+    </context>
+    <!-- Active only in insert: completion chords must outrank the
+         workbench's default Ctrl+N=New / Ctrl+P=Print bindings. -->
+    <context
+        id="org.dbeaver.nvim.insert"
+        name="Neovim insert mode"
+        parentId="org.jkiss.dbeaver.ui.editors.sql">
+    </context>
+  </extension>
+
+  <extension point="org.eclipse.ui.bindings">
+    <key sequence="CTRL+V"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.active"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-v&gt;"/>
+    </key>
+    <key sequence="CTRL+D"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.active"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-d&gt;"/>
+    </key>
+    <key sequence="CTRL+U"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.active"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-u&gt;"/>
+    </key>
+    <key sequence="CTRL+A"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.active"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-a&gt;"/>
+    </key>
+    <key sequence="CTRL+X"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.active"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-x&gt;"/>
+    </key>
+    <key sequence="CTRL+N"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.insert"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-n&gt;"/>
+    </key>
+    <key sequence="CTRL+P"
+         commandId="org.dbeaver.nvim.send"
+         contextId="org.dbeaver.nvim.insert"
+         schemeId="org.eclipse.ui.defaultAcceleratorConfiguration">
+      <parameter id="keys" value="&lt;C-p&gt;"/>
+    </key>
+  </extension>
+
+  <extension point="org.eclipse.ui.handlers">
+    <handler commandId="org.dbeaver.nvim.send"
+            class="org.dbeaver.nvim.integration.NvimSendHandler"/>
+  </extension>
+
+  <extension point="org.eclipse.ui.handlers">
+    <handler commandId="org.dbeaver.nvim.command.toggle"
+            class="org.dbeaver.nvim.settings.ToggleNvimHandler"/>
+  </extension>
+
+  <!-- Vrapper-style toolbar toggle: pressed = neovim editing active -->
+  <extension point="org.eclipse.ui.menus">
+    <menuContribution allPopups="false" locationURI="toolbar:org.eclipse.ui.main.toolbar">
+      <toolbar id="org.dbeaver.nvim.toolbar">
+        <command
+            commandId="org.dbeaver.nvim.command.toggle"
+            icon="platform:/plugin/org.dbeaver.nvim/icons/nvim16.png"
+            label="Vim"
+            style="toggle"
+            tooltip="Toggle Neovim Editing (off = stock DBeaver, for pair-editing)"/>
+      </toolbar>
+    </menuContribution>
+  </extension>
+</plugin>
