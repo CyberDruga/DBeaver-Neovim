@@ -42,9 +42,11 @@ nix run github:CyberDruga/DBeaver-Neovim
 ```
 
 The flake builds and installs the real plugin automatically—no separate
-Maven build or environment variable is needed. Neovim is included on the
-wrapped executable's PATH, and the package provides the normal DBeaver
-desktop launcher with the plugin already installed.
+Maven build or environment variable is needed. It uses `nvim` from the host
+PATH (Neovim is not bundled) and loads your normal configuration by default.
+The package provides the normal DBeaver desktop launcher with the plugin
+already installed. For an isolated factory-default session, enable
+**Start with --clean** in the Neovim preferences and restart DBeaver.
 
 or in a NixOS configuration:
 
@@ -55,6 +57,18 @@ environment.systemPackages = [
 ```
 
 Non-Nix install (p2 update site) is planned for milestone 6.
+
+## Virtualedit
+
+Normal-mode `virtualedit=all` and `onemore`, and Visual Block
+`virtualedit=block`/`all`, are supported. The fake cursor and block
+selection can extend beyond the physical end of a line, including clicks
+where Neovim permits virtual placement.
+
+Entering insert from a virtual position beyond end-of-line appends exactly
+the missing spaces and moves the native caret there. After that, insert mode
+keeps the usual DBeaver typing and content-assist behavior. Arbitrary virtual
+movement while already in insert (`virtualedit=insert`) is not emulated.
 
 ## Documentation
 

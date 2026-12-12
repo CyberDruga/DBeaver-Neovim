@@ -57,6 +57,11 @@ upstreaming, no support commitments.
 
 ## Hard rules for this codebase
 
+- Bug fixes: whenever a bug is reported, audit what else might be affected by
+  the same root cause instead of patching only the single reported symptom.
+  Check related commands, modes, event paths, and orderings; add regression
+  coverage for adjacent cases where practical. Fix related instances found,
+  or explicitly document any that remain out of scope in `plan/CHANGELOG.md`.
 - Threading: RPC reader thread only queues events; all StyledText/IDocument
   mutation on the SWT UI thread. Never make a synchronous RPC to nvim from
   the UI thread (see plan/PLAN.md §1).

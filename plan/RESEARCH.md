@@ -200,6 +200,22 @@ the reference for *why* the plan is shaped the way it is. Append new findings
   applies one delta correction; this also covers user UI layouts instead of
   hardcoding a statusline assumption. Matching window heights is required
   for Neovim's wheel boundaries to coincide with StyledText's.
+- **Virtualedit cursor representation (`:h virtualedit`, `:h getpos()`)**:
+  `block`, `insert`, and `all` permit positions with no actual character;
+  `onemore` permits only one position past EOL. getpos()/winsaveview() report
+  `off`/`coladd` in screen columns from the real character. On line `abc`,
+  normal `0lllll` with `ve=all` gives nvim_win_get_cursor col=3 (real EOL),
+  getpos `[0,1,4,2]`, and winsaveview coladd=2. Thus the host must paint the
+  virtual suffix separately rather than clamp and discard it. The regression
+  test also verifies that appending two spaces and setting insert col=5 makes
+  native `X` produce `abc  X`; Visual Block is covered on a one-character line.
+- **Insert-entry ordering (verified in code + NvimCoreTest)**: mode polling
+  previously announced INSERT and let the host push its old caret before the
+  cursor hook ran, rewinding a/A and any other command that moves before
+  insert. The poll now reads cursorPosition before setMode; polledInsertCursor
+  is non-null only for the matching polled insert mode. NvimCoreTest verifies
+  `a` yields cached col=1 on `abc`; real-nvim virtualedit probes verify `a`
+  increments coladd while `A` returns to the real EOL.
 - UI-externalized widgets arrive as **redraw events inside the "redraw"
   notification**: `[["event_name", [params...]], ...]` batches — e.g.
   `cmdline_show`, `mode_change`, `win_viewport`. Buffer events
@@ -250,3 +266,10 @@ the reference for *why* the plan is shaped the way it is. Append new findings
   `share/applications/dbeaver.desktop` and `share/icons`. Copying that share
   tree and replacing only the desktop Exec's base-package path preserves the
   normal DBeaver launcher while pointing it at the plugin-enabled wrapper.
+- **Host Neovim resolution (verified Dec 2026)**: `makeWrapper --prefix PATH`
+  prepends entries but inherits the caller's existing PATH. Therefore no
+  runtimePackages entry is needed for nvim; omitting pkgs.neovim lets the
+  default `nvim` executable resolve to the host and preserves the user's
+  config. The built package's direct closure was checked to contain no
+  Neovim path. `--clean` is independent of binary selection and skips the
+  host init/plugins/shada, so its workbench preference now defaults false.

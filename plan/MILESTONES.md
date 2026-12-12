@@ -111,6 +111,9 @@ done; every milestone ends with something runnable through the flake harness
 - [x] Visual selection rendering (mark `'v'` + cursor →
       `setSelectionRange`, ordered; rendered from the same cursor pull
       as the caret)
+- [x] Virtualedit normal/all + Visual Block block/all cursor coordinates
+      (coladd), virtual clicks, and beyond-EOL space materialization on insert
+      entry; arbitrary virtual movement during native insert is out of scope
 - [x] Cmdline/messages strip at the editor's bottom edge (cmdline_show/
       msg_show demuxed to text; hidden on cmdline_hide) — NOTE: depends on
       redraw delivery (see the stall open-question in RESEARCH.md)
@@ -125,15 +128,16 @@ done; every milestone ends with something runnable through the flake harness
       dismissed in the same press)
 - [ ] Vrapper-style FULL mapping table (key capture, mode column, JSON
       import/export) + editor context menu — deferred to M5.5 (post-review)
-- [x] Acceptance (automated): all 5 test classes pass; live run: forwarding
+- [x] Acceptance (automated): all 6 test classes pass; live run: forwarding
       active, mode tracking works
 - [ ] USER CONFIRMATION (interactive): visual selection visible, cmdline
       visible while typing :, mode strip always visible, single-press u
 
 ## M6 — Packaging & docs
 
-- [x] Pure flake package builds/injects the real plugin, supplies Neovim on
-      PATH, and installs the normal DBeaver desktop launcher/icons
+- [x] Pure flake package builds/injects the real plugin, resolves the host's
+      Neovim/configuration from PATH, and installs the normal DBeaver desktop
+      launcher/icons
 - [x] Flake acceptance: `nix build .#dbeaver-nvim` succeeds and
       `result/bin/dbeaver --help` starts/stops org.dbeaver.nvim
 - [ ] p2 feature + update site (non-Nix users)

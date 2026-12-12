@@ -78,8 +78,16 @@ public final class EditorVimBinding {
     /** block-visual overlay state (doc offsets), -1 = inactive */
     private volatile int blockVisualStart = -1;
     private volatile int blockVisualEnd = -1;
+    private volatile int blockVisualStartColAdd;
+    private volatile int blockVisualEndColAdd;
     /** the painted cursor: the doc offset of nvim's cursor (pulled state) */
     private volatile int nvimCursorOffset = -1;
+    /** virtualedit displacement in screen columns from the real character. */
+    private volatile int nvimCursorColAdd;
+    /** True only when that displacement is beyond the physical EOL. */
+    private volatile boolean virtualInsertPending;
+    /** Mode changed to insert; the first native key still needs nvim's fresh caret. */
+    private volatile boolean insertEntryPending;
     private volatile long cursorRow1 = 1;  // nvim's cursor (1-based row, 0-based col)
     private volatile long cursorCol = 0;
     /** guards the scrollbar listener against our own scroll adjustments */
@@ -111,6 +119,7 @@ public final class EditorVimBinding {
             // (the down-time selection event may fire before our flag is set)
             expectUserMove = true;
             pushCaretToNvim();
+            pushVirtualMousePosition(e.x);
             // pushCaretToNvim defers via env.ui (asyncExec) — an immediate
             // pull read the STALE cursor, so every click rendered the
             // PREVIOUS click's position ("have to click twice"). Chain the
@@ -177,6 +186,8 @@ public final class EditorVimBinding {
                 if (start >= 0 && end >= start) {
                     var p1 = text.getLocationAtOffset(start);
                     var p2 = text.getLocationAtOffset(end);
+                    p1.x += blockVisualStartColAdd * charWidth();
+                    p2.x += blockVisualEndColAdd * charWidth();
                     int x = Math.min(p1.x, p2.x);
                     int y = Math.min(p1.y, p2.y);
                     int w = Math.abs(p2.x - p1.x) + charWidth();
@@ -194,7 +205,9 @@ public final class EditorVimBinding {
                 NvimMode m = NvimCore.get().mode();
                 int cur = m == NvimMode.INSERT ? text.getCaretOffset() : nvimCursorOffset;
                 if (cur >= 0 && !text.isDisposed()) {
-                    var c = text.getLocationAtOffset(cur);
+                    var c = m == NvimMode.INSERT
+                            ? text.getLocationAtOffset(cur)
+                            : virtualCursorLocation(cur, nvimCursorColAdd);
                     e.gc.setBackground(display.getSystemColor(SWT.COLOR_LIST_FOREGROUND));
                     if (m == NvimMode.INSERT) {
                         e.gc.setAlpha(210);
@@ -413,6 +426,16 @@ public final class EditorVimBinding {
             return;
         }
         if (core.mode() == NvimMode.INSERT) {
+            // Apply the exact cursor captured by the mode poll before native
+            // typing. If redraw announced insert before that poll/document
+            // sync, keep this key on nvim's side rather than typing at the
+            // stale host position; the next poll completes the handoff.
+            if (!finishInsertEntry()) {
+                if (forward(session, t.nvimKeys)) {
+                    event.doit = false;
+                }
+                return;
+            }
             // Neovim-style completion navigation: Ctrl+N/P drive the HOST
             // completion popup through its native Down/Up keys.
             if (completionPopupOpen()
@@ -645,7 +668,10 @@ public final class EditorVimBinding {
         updateStatusLine(newMode);
         updateContextActivation(newMode);
         if (newMode == NvimMode.INSERT) {
-            pushCaretToNvim(); // typing continues from the DBeaver caret
+            // Do NOT push the old host caret back into nvim: a/A/I/gi/o/c and
+            // friends may already have moved it. The poll's fresh cursor wins.
+            insertEntryPending = true;
+            finishInsertEntry();
         } else {
             pullNvimCursor(); // normal mode: nvim cursor is the truth
         }
@@ -670,6 +696,97 @@ public final class EditorVimBinding {
         if (NvimCore.get().mode() == NvimMode.INSERT || userMove
                 || NvimCore.get().mode() == NvimMode.NORMAL) {
             pushCaretToNvim();
+        }
+    }
+
+    /**
+     * Completes insert entry from the cursor captured by the latest mode poll.
+     * Returns false while redraw knows the mode but the poll/document event
+     * has not supplied a usable position yet. UI thread.
+     */
+    private boolean finishInsertEntry() {
+        if (!insertEntryPending) {
+            return true;
+        }
+        NvimSession.CursorPosition cur = NvimCore.get().polledInsertCursor();
+        BufferBinding b = binding;
+        if (cur == null || b == null || text.isDisposed() || detached) {
+            return false;
+        }
+        try {
+            var doc = b.document();
+            int row = cur.row1() - 1;
+            if (row < 0 || row >= doc.getNumberOfLines()) {
+                return false; // o/O's buffer event has not landed yet
+            }
+            int lineLength = doc.getLineInformation(row).getLength();
+            if (cur.col() > lineLength) {
+                return false; // change/delete event has not landed yet
+            }
+            int offset = docOffset(b, row, cur.col());
+            updateVirtualCursorState(b, row, cur.col(), cur.colAdd(), offset);
+            boolean materialize = virtualInsertPending;
+            insertEntryPending = false;
+            if (materialize) {
+                if (!materializeVirtualInsert()) {
+                    insertEntryPending = true;
+                    return false;
+                }
+            } else if (text.getCaretOffset() != offset || text.getSelectionCount() != 0) {
+                // Nvim is already at cur; only move the host caret, never push
+                // it back. Guard the selection event to preserve that ordering.
+                caretFromNvim = true;
+                text.setSelectionRange(offset, 0);
+            }
+            return true;
+        } catch (org.eclipse.jface.text.BadLocationException e) {
+            System.err.println(TAG + " insert-entry caret sync failed: " + e);
+            return false;
+        }
+    }
+
+    /**
+     * UI thread, insert entry: turn a beyond-EOL virtual cursor into a real
+     * native caret by appending exactly the missing spaces. The document
+     * listener pushes that delta before pushCaretToNvim sends the final
+     * cursor. If nvim already padded the line, no duplicate text is added.
+     *
+     * @return true when a virtual position was handled
+     */
+    private boolean materializeVirtualInsert() {
+        if (!virtualInsertPending || nvimCursorColAdd <= 0) {
+            return false;
+        }
+        BufferBinding b = binding;
+        if (b == null || text.isDisposed() || detached) {
+            return false;
+        }
+        try {
+            var doc = b.document();
+            int offset = nvimCursorOffset;
+            if (offset < 0 || offset > doc.getLength()) {
+                return false;
+            }
+            int target = offset + nvimCursorColAdd;
+            int line = doc.getLineOfOffset(offset);
+            var info = doc.getLineInformation(line);
+            int lineEnd = info.getOffset() + info.getLength();
+            int missing = Math.max(0, target - lineEnd);
+
+            // Clear first: document/selection listeners are re-entrant.
+            virtualInsertPending = false;
+            nvimCursorColAdd = 0;
+            if (missing > 0) {
+                doc.replace(lineEnd, 0, " ".repeat(missing));
+            }
+            int nativeOffset = Math.min(target, doc.getLength());
+            text.setSelectionRange(nativeOffset, 0);
+            nvimCursorOffset = nativeOffset;
+            pushCaretToNvim();
+            return true;
+        } catch (org.eclipse.jface.text.BadLocationException e) {
+            System.err.println(TAG + " virtual insert materialization failed: " + e);
+            return false;
         }
     }
 
@@ -704,13 +821,58 @@ public final class EditorVimBinding {
         }
     }
 
+    /**
+     * Maps a click beyond EOL to nvim's real EOL byte column + coladd. The
+     * ordinary click has already followed the native path; this is a second,
+     * ordered correction only when the active virtualedit mode allows it.
+     */
+    private void pushVirtualMousePosition(int x) {
+        BufferBinding b = binding;
+        NvimSession session = NvimCore.get().sessionIfRunning();
+        if (b == null || session == null || text.isDisposed()
+                || NvimCore.get().mode() == NvimMode.INSERT) {
+            return;
+        }
+        try {
+            int offset = text.getCaretOffset();
+            int row = b.document().getLineOfOffset(offset);
+            var info = b.document().getLineInformation(row);
+            int lineLength = info.getLength();
+            int desiredCol = Math.max(0, (x + text.getHorizontalPixel())
+                    / Math.max(1, charWidth()));
+            int colAdd = desiredCol - lineLength;
+            if (colAdd <= 0) {
+                return;
+            }
+            NvimCore.get().executor().execute(() -> {
+                try {
+                    String ve = String.valueOf(session.eval("&virtualedit"));
+                    String mode = String.valueOf(session.eval("mode()"));
+                    boolean allowed = ve.contains("all")
+                            || (ve.contains("block") && mode.contains("\u0016"));
+                    if (!allowed) {
+                        return;
+                    }
+                    session.eval("setpos('.', [0, " + (row + 1) + ", "
+                            + (lineLength + 1) + ", " + colAdd + "])");
+                    pullNvimCursor();
+                } catch (Exception e) {
+                    System.err.println(TAG + " virtual mouse position failed: " + e);
+                }
+            });
+        } catch (Exception e) {
+            System.err.println(TAG + " virtual mouse coordinates failed: " + e);
+        }
+    }
+
     /** Runs after every reconcile: keep the cursor honest for the current mode. */
     private void afterSync() {
         syncGridSize(); // the first syncs run before the session existed — retry
         if (NvimCore.get().mode() == NvimMode.INSERT) {
-            // Insert caret pushes belong to the UI key/caret path, where they
-            // are sent immediately. A delayed reconcile must not push an old
-            // insert caret back over the cursor after Esc.
+            // A document event may be what makes o/O/change-command cursor
+            // offsets valid. This is a no-op once insert entry is complete;
+            // delayed reconciles never push an old insert caret back.
+            finishInsertEntry();
         } else {
             if (DEBUG) {
                 System.out.println(TAG + " afterSync -> pull cursor");
@@ -736,10 +898,8 @@ public final class EditorVimBinding {
         }
         NvimCore.get().executor().execute(() -> {
             try {
-                Object[] cur = (Object[]) session.call("nvim_win_get_cursor", 0L);
-                int row1 = (int) (long) (Long) cur[0];
-                int col = (int) (long) (Long) cur[1];
-                renderNvimCursor(row1, col);
+                NvimSession.CursorPosition cur = session.cursorPosition();
+                renderNvimCursor(cur.row1(), cur.col(), cur.colAdd());
             } catch (Exception e) {
                 System.err.println(TAG + " cursor pull rpc failed: " + e);
             }
@@ -759,14 +919,12 @@ public final class EditorVimBinding {
         }
         NvimCore.get().executor().execute(() -> {
             try {
-                Object[] cur = (Object[]) session.call("nvim_win_get_cursor", 0L);
+                NvimSession.CursorPosition cur = session.cursorPosition();
                 Object rawView = session.eval("winsaveview()");
                 if (!(rawView instanceof java.util.Map<?, ?> view)
                         || !(view.get("topline") instanceof Number top)) {
                     return;
                 }
-                int row1 = ((Number) cur[0]).intValue();
-                int col = ((Number) cur[1]).intValue();
                 int topIndex = Math.max(0, top.intValue() - 1);
                 env.ui(() -> {
                     if (text.isDisposed() || detached) {
@@ -780,7 +938,7 @@ public final class EditorVimBinding {
                     }
                     // paintCursorAt's showSelection is now a no-op: nvim has
                     // already guaranteed that its cursor is inside this view.
-                    renderNvimCursor(row1, col);
+                    renderNvimCursor(cur.row1(), cur.col(), cur.colAdd());
                 });
             } catch (Exception e) {
                 System.err.println(TAG + " wheel view pull failed: " + e);
@@ -980,7 +1138,7 @@ public final class EditorVimBinding {
      * (lnum 0) falls back to cursor-only rendering — never file-start.
      * Runs on the core executor (rpc) then on the UI thread (render).
      */
-    private void renderNvimCursor(long row1, long col) {
+    private void renderNvimCursor(int row1, int col, int colAdd) {
         // ALWAYS via the executor: the visual path needs BLOCKING eval RPCs,
         // which must never run on the UI thread (plan/PLAN.md §1)
         NvimCore.get().executor().execute(() -> {
@@ -990,8 +1148,14 @@ public final class EditorVimBinding {
                 return;
             }
             try {
+                // A pull queued before i/a/c may complete after the mode
+                // change. Insert is host-caret-led; never repaint that stale
+                // virtual position over materialization/native typing.
+                if (NvimCore.get().mode() == NvimMode.INSERT) {
+                    return;
+                }
                 if (NvimCore.get().mode() != NvimMode.VISUAL) {
-                    env.ui(() -> paintCursorAt(b, (int) row1, (int) col));
+                    env.ui(() -> paintCursorAt(b, row1, col, colAdd));
                     return;
                 }
                 // the KIND must come from mode() AT RENDER TIME: the polled raw
@@ -1002,16 +1166,19 @@ public final class EditorVimBinding {
                 Object posDot = session.eval("getpos('.')"); // same tuple, cursor
                 if (!(kind instanceof String kindStr)
                         || !(posV instanceof Object[] pv) || !(posDot instanceof Object[] pd)
-                        || pv.length < 3 || pd.length < 3
+                        || pv.length < 4 || pd.length < 4
                         || !(pv[1] instanceof Long vRow) || vRow < 1) {
-                    env.ui(() -> paintCursorAt(b, (int) row1, (int) col)); // mark unset → cursor only
+                    env.ui(() -> paintCursorAt(b, row1, col, colAdd)); // mark unset → cursor only
                     return;
                 }
-                int aRow = (int) (long) (Long) pv[1] - 1;
-                int aCol = (int) (long) (Long) pv[2] - 1;
-                int cRow = (int) (long) (Long) pd[1] - 1;
-                int cCol = (int) (long) (Long) pd[2] - 1;
-                env.ui(() -> renderVisual(kindStr, b, aRow, aCol, cRow, cCol));
+                int aRow = ((Number) pv[1]).intValue() - 1;
+                int aCol = ((Number) pv[2]).intValue() - 1;
+                int aColAdd = ((Number) pv[3]).intValue();
+                int cRow = ((Number) pd[1]).intValue() - 1;
+                int cCol = ((Number) pd[2]).intValue() - 1;
+                int cColAdd = ((Number) pd[3]).intValue();
+                env.ui(() -> renderVisual(kindStr, b, aRow, aCol, aColAdd,
+                        cRow, cCol, cColAdd));
             } catch (Exception e) {
                 System.err.println(TAG + " visual render rpc failed: " + e);
             }
@@ -1019,7 +1186,8 @@ public final class EditorVimBinding {
     }
 
     /** UI thread: renders the three visual kinds; caret at the cursor end. */
-    private void renderVisual(String vm, BufferBinding b, int aRow, int aCol, int cRow, int cCol) {
+    private void renderVisual(String vm, BufferBinding b,
+            int aRow, int aCol, int aColAdd, int cRow, int cCol, int cColAdd) {
         if (text.isDisposed() || detached) {
             return;
         }
@@ -1028,6 +1196,8 @@ public final class EditorVimBinding {
             int startOff = docOffset(b, Math.min(aRow, cRow), aRow <= cRow ? aCol : cCol);
             int endOff = docOffset(b, Math.max(aRow, cRow), aRow <= cRow ? cCol : aCol);
             int caretOff = docOffset(b, cRow, cCol); // the active end
+            int startColAdd = aRow <= cRow ? aColAdd : cColAdd;
+            int endColAdd = aRow <= cRow ? cColAdd : aColAdd;
             switch (vm.startsWith("V") ? "V" : vm.indexOf("\u0016") >= 0 ? "B" : "v") {
                 case "V" -> { // line-wise: full lines including the trailing newline
                     int firstLine = Math.min(aRow, cRow);
@@ -1039,24 +1209,23 @@ public final class EditorVimBinding {
                         endOff += 1;
                     }
                 }
-                case "B" -> { // block-wise: our painted overlay rectangle
-                    setBlockRegion(startOff, endOff);
-                    nvimCursorOffset = caretOff;
+                case "B" -> { // block-wise: painted rectangle incl. virtual cells
+                    setBlockRegion(startOff, endOff, startColAdd, endColAdd);
+                    updateVirtualCursorState(b, cRow, cCol, cColAdd, caretOff);
                     revealCursorLine(caretOff);
+                    revealVirtualCursor(caretOff, cColAdd);
                     return;
                 }
                 default -> { } // char-wise: linear range
             }
-            setBlockRegion(-1, -1); // no block overlay
-            nvimCursorOffset = caretOff;
-            cursorRow1 = cRow + 1;
-            cursorCol = cCol;
-            updateRuler();
+            setBlockRegion(-1, -1, 0, 0); // no block overlay
+            updateVirtualCursorState(b, cRow, cCol, cColAdd, caretOff);
             // the selection highlight only; the cursor = painted (no caret
             // moves = no collapse, no fights, the o-swap renders naturally)
             caretFromNvim = true;
             text.setSelectionRange(startOff, endOff - startOff);
             revealCursorLine(caretOff);
+            revealVirtualCursor(caretOff, cColAdd);
         } catch (org.eclipse.jface.text.BadLocationException e) {
             System.err.println(TAG + " visual render failed: " + e);
         }
@@ -1138,10 +1307,12 @@ public final class EditorVimBinding {
         }
     }
 
-    /** Sets the block-visual region; repaints only the affected area. */
-    private void setBlockRegion(int start, int end) {
+    /** Sets the block-visual region, including virtual columns; repaints. */
+    private void setBlockRegion(int start, int end, int startColAdd, int endColAdd) {
         blockVisualStart = start;
         blockVisualEnd = end;
+        blockVisualStartColAdd = startColAdd;
+        blockVisualEndColAdd = endColAdd;
         if (text.isDisposed()) {
             return;
         }
@@ -1174,6 +1345,31 @@ public final class EditorVimBinding {
         // cursor-anchored scroll (the user's flicker/"brings it back down")
     }
 
+    /** SWT offsets cannot exceed EOL; paint the virtual suffix explicitly. */
+    private org.eclipse.swt.graphics.Point virtualCursorLocation(int offset, int colAdd) {
+        var point = text.getLocationAtOffset(offset);
+        point.x += Math.max(0, colAdd) * charWidth();
+        return point;
+    }
+
+    /** Reveals the painted suffix, which showSelection() cannot know about. */
+    private void revealVirtualCursor(int offset, int colAdd) {
+        if (colAdd <= 0 || text.isDisposed()) {
+            return;
+        }
+        var point = virtualCursorLocation(offset, colAdd);
+        int width = text.getClientArea().width;
+        int delta = 0;
+        if (point.x < 0) {
+            delta = point.x;
+        } else if (point.x + charWidth() > width) {
+            delta = point.x + charWidth() - width;
+        }
+        if (delta != 0) {
+            text.setHorizontalPixel(Math.max(0, text.getHorizontalPixel() + delta));
+        }
+    }
+
     private int charWidth() {
         GC gc = new GC(text);
         try {
@@ -1191,20 +1387,32 @@ public final class EditorVimBinding {
         return info.getOffset() + Math.min(col, info.getLength());
     }
 
+    /** Updates real + virtual cursor state; virtualInsertPending is EOL-only. */
+    private void updateVirtualCursorState(BufferBinding b, int row, int col,
+            int colAdd, int offset) throws org.eclipse.jface.text.BadLocationException {
+        var doc = b.document();
+        int line = Math.min(Math.max(row, 0), doc.getNumberOfLines() - 1);
+        int lineLength = doc.getLineInformation(line).getLength();
+        nvimCursorOffset = offset;
+        nvimCursorColAdd = Math.max(0, colAdd);
+        virtualInsertPending = colAdd > 0 && col >= lineLength;
+        cursorRow1 = row + 1;
+        cursorCol = col + colAdd;
+        updateRuler();
+    }
+
     /** NORMAL mode: the painted cursor moves to nvim's cursor (the native
      * caret stays hidden forever — no collapse, no location fights). */
-    private void paintCursorAt(BufferBinding b, int row1, int col) {
+    private void paintCursorAt(BufferBinding b, int row1, int col, int colAdd) {
         if (text.isDisposed() || detached) {
             return;
         }
         try {
             int offset = docOffset(b, row1 - 1, col);
-            nvimCursorOffset = offset;
-            cursorRow1 = row1;
-            cursorCol = col;
-            updateRuler();
+            updateVirtualCursorState(b, row1 - 1, col, colAdd, offset);
             boolean hadVisual = blockVisualStart != -1;
             blockVisualStart = blockVisualEnd = -1;
+            blockVisualStartColAdd = blockVisualEndColAdd = 0;
             // the WIDGET's caret = our cursor: its native scrolling takes
             // over (smooth, no setTopPixel fights); zero-width selection =
             // no collapse risk in normal mode
@@ -1212,6 +1420,7 @@ public final class EditorVimBinding {
             try {
                 text.setSelection(offset);
                 text.showSelection();
+                revealVirtualCursor(offset, colAdd);
             } finally {
                 ourScroll = false;
             }

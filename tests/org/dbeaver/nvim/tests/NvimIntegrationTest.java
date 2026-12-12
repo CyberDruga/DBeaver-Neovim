@@ -94,7 +94,57 @@ public final class NvimIntegrationTest {
             expectWheelView(session, 26, 17, "bottom cursor dragged up");
             System.out.println(TAG + " wheel view semantics ok (top/middle/bottom)");
 
-            // 5. ext_cmdline: ":" opens cmdline → cmdline_show is a REDRAW
+            // 5. virtualedit: real byte col clamps at EOL; coladd carries the
+            // virtual suffix. Insert materialization appends exactly the
+            // missing spaces, then native typing lands at the virtual column.
+            session.bufSetLines(buf, 0, -1, List.of("abc"));
+            session.call("nvim_set_option_value", "virtualedit", "all", Map.of());
+            session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 0L });
+            session.input("0lllll");
+            NvimSession.CursorPosition virtual = pollVirtualCursor(session, 2, 5000);
+            expect(3, virtual.col(), "virtualedit real column clamps at EOL");
+            expect(2, virtual.colAdd(), "virtualedit coladd preserved");
+            session.input("i");
+            expect("i", pollMode(session, "i", 5000), "enter virtual insert");
+            session.call("nvim_buf_set_text", buf, 0L, 3L, 0L, 3L, List.of("  "));
+            session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 5L });
+            session.input("X<Esc>");
+            lines = pollBufLines(session, buf, List.of("abc  X"), 5000);
+            expect(List.of("abc  X"), lines, "virtual insert materializes spaces");
+            System.out.println(TAG + " virtualedit normal + insert materialization ok");
+
+            session.input("<Esc>");
+            session.bufSetLines(buf, 0, -1, List.of("abc"));
+            session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 0L });
+            session.input("0llllla");
+            expect("i", pollMode(session, "i", 5000), "virtual a enters insert");
+            virtual = session.cursorPosition();
+            expect(3, virtual.col(), "virtual a keeps real EOL col");
+            expect(3, virtual.colAdd(), "virtual a advances coladd");
+
+            session.input("<Esc>");
+            session.bufSetLines(buf, 0, -1, List.of("abc"));
+            session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 0L });
+            session.input("0lllllA");
+            expect("i", pollMode(session, "i", 5000), "virtual A enters insert");
+            virtual = session.cursorPosition();
+            expect(3, virtual.col(), "virtual A appends at real EOL");
+            expect(0, virtual.colAdd(), "virtual A clears coladd");
+            System.out.println(TAG + " virtualedit a/A append positions ok");
+
+            session.input("<Esc>");
+            session.bufSetLines(buf, 0, -1, List.of("a", "abcdef", "x"));
+            session.call("nvim_set_option_value", "virtualedit", "block", Map.of());
+            session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 0L });
+            session.input("0<C-v>lll");
+            virtual = pollVirtualCursor(session, 2, 5000);
+            expect(1, virtual.col(), "block virtual real EOL column");
+            expect(2, virtual.colAdd(), "block virtual coladd");
+            session.input("<Esc>");
+            session.call("nvim_set_option_value", "virtualedit", "", Map.of());
+            System.out.println(TAG + " virtualedit block positions ok");
+
+            // 6. ext_cmdline: ":" opens cmdline → cmdline_show is a REDRAW
             // EVENT inside the "redraw" notification (not its own method)
             session.input(":");
             drainRedrawEvent("cmdline_show", 5000);
@@ -120,6 +170,34 @@ public final class NvimIntegrationTest {
             Thread.sleep(50);
         }
         return lines; // last state; caller's expect() will report the mismatch
+    }
+
+    private static NvimSession.CursorPosition pollVirtualCursor(NvimSession session,
+            int wantColAdd, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        NvimSession.CursorPosition cursor = null;
+        while (System.currentTimeMillis() < deadline) {
+            cursor = session.cursorPosition();
+            if (cursor.colAdd() == wantColAdd) {
+                return cursor;
+            }
+            Thread.sleep(50);
+        }
+        return cursor;
+    }
+
+    private static String pollMode(NvimSession session, String want, long timeoutMs)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        String mode = null;
+        while (System.currentTimeMillis() < deadline) {
+            mode = String.valueOf(session.eval("mode()"));
+            if (want.equals(mode)) {
+                return mode;
+            }
+            Thread.sleep(50);
+        }
+        return mode;
     }
 
     private static void setWheelView(NvimSession session, long topLine, long cursorRow)

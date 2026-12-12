@@ -45,7 +45,14 @@ remains the visible renderer. No grid rendering, no PTY.
   nvim via `nvim_buf_set_text`; nvim-side changes arrive via
   `nvim_buf_lines_event` and are applied with `IDocument.replace()`.
 - **Cursor**: custom `Caret` on the StyledText (block in normal mode, thin in
-  insert), driven by `mode_change` + cursor redraw events.
+  insert), driven by `mode_change` + cursor redraw events. Cursor reads retain
+  `winsaveview().coladd` so normal/visual-block virtual columns can be painted
+  beyond EOL. Entering insert from beyond EOL materializes exactly the missing
+  spaces, then returns to the native host-caret/content-assist path. Every
+  mode poll caches the cursor BEFORE firing mode listeners; insert entry uses
+  that fresh position instead of pushing the old host caret back into nvim.
+  Until the poll/document event supplies a valid host offset, insert keys stay
+  on nvim's side, covering a/A/I/gi/o/O/change commands and user mappings.
 - **Visual selection**: read `getpos('v')` + cursor after each redraw batch →
   `StyledText.setSelection`.
 - **Mouse wheel**: forward `nvim_input_mouse` and suppress the duplicate SWT
@@ -114,11 +121,12 @@ The plugin performs all three so user config can adapt:
    can lazily attach DBeaver-specific mappings.
 
 Preference page: nvim binary path, extra nvim args, font, etc. **Default
-launch is config-less (`--clean`, no user init/plugins)** — the author's
-config is assumed to interfere; enabling user config is an explicit opt-in
-setting. README will include a "tame your plugins" recipe (disable
+launch resolves `nvim` from the host PATH and loads the user's normal
+init/plugins/shada**. The flake does not bundle Neovim. `--clean` is an
+explicit isolation/troubleshooting opt-in; existing saved preferences are
+respected. README will include a "tame your plugins" recipe (disable
 UI-rendering plugins like noice/lualine/telescope and buffer-owning plugins
-like format-on-save/session managers) for when user config is enabled.
+like format-on-save/session managers) for problematic user configurations.
 
 ### 3.3 Single-Esc behavior
 

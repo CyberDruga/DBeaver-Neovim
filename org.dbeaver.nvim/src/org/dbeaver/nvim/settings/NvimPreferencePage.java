@@ -50,6 +50,7 @@ public class NvimPreferencePage extends FieldEditorPreferencePage implements IWo
 
         var launchHint = new Label(getFieldEditorParent(), SWT.WRAP);
         launchHint.setText("--embed is always added first; --clean is optional above.\n"
+                + "Without --clean, your host's init.lua, plugins, and shada load.\n"
                 + "Single/double quotes and backslash escapes are supported. Applies\n"
                 + "to a NEW session: restart DBeaver after changing these values.");
         var launchGd = new GridData(SWT.FILL, SWT.TOP, true, false);

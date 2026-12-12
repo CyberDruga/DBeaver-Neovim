@@ -13,7 +13,9 @@ public class NvimPreferenceInitializer extends AbstractPreferenceInitializer {
         store.setDefault(NvimPreferences.NVIM_ENABLED, true);
         store.setDefault(NvimPreferences.NVIM_EXECUTABLE, "nvim");
         store.setDefault(NvimPreferences.NVIM_ARGUMENTS, "");
-        store.setDefault(NvimPreferences.NVIM_CLEAN, true);
+        // Use the host's normal config by default; --clean is an explicit
+        // troubleshooting/isolation opt-in. Existing user choices persist.
+        store.setDefault(NvimPreferences.NVIM_CLEAN, false);
         store.setDefault(NvimPreferences.PASSTHROUGH_DEFAULTS, true);
         store.setDefault(NvimPreferences.PASSTHROUGH_EXTRA, "");
     }

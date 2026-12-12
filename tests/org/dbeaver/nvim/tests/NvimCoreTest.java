@@ -39,6 +39,27 @@ public final class NvimCoreTest {
         }, 5000, "mode -> NORMAL after <Esc>");
         System.out.println(TAG + " mode demux: NORMAL ok");
 
+        // Insert-entry handoff: the cursor cached by the SAME poll must be
+        // append col=1, not the old normal caret col=0 (`a` becoming `i`).
+        session.bufSetLines(0, 0, -1, java.util.List.of("abc"));
+        session.call("nvim_win_set_cursor", 0L, new Object[] { 1L, 0L });
+        session.input("a");
+        waitUntil(() -> {
+            core.pollMode();
+            var cur = core.polledInsertCursor();
+            return core.mode() == NvimMode.INSERT && cur != null && cur.col() == 1;
+        }, 5000, "polled append cursor after 'a'");
+        var appendCursor = core.polledInsertCursor();
+        if (appendCursor == null || appendCursor.row1() != 1 || appendCursor.col() != 1) {
+            fail("polled append cursor mismatch: " + appendCursor);
+        }
+        System.out.println(TAG + " insert-entry polled cursor ok (a -> col 1)");
+        session.input("<Esc>");
+        waitUntil(() -> {
+            core.pollMode();
+            return core.mode() == NvimMode.NORMAL;
+        }, 5000, "mode -> NORMAL after append test");
+
         // command bridge: :DBeaverCmd runs rpcnotify back to us
         session.execLua("vim.cmd('DBeaverCmd org.jkiss.dbeaver.test.cmd')", new Object[0]);
         String cmd = commands.poll(5000, java.util.concurrent.TimeUnit.MILLISECONDS);

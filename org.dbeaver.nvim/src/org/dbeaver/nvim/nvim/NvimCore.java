@@ -51,6 +51,10 @@ public final class NvimCore {
 
     private volatile NvimMode mode = NvimMode.NORMAL;
     private volatile String rawMode = "n";
+    /** Cursor read in the SAME poll as rawMode, before listeners are fired. */
+    private volatile NvimSession.CursorPosition polledCursor =
+            new NvimSession.CursorPosition(1, 0, 0);
+    private volatile String polledRawMode = "n";
     private volatile boolean cmdlineOpen = false;
     private volatile String cmdlineText = "";
     private volatile String messageText = "";
@@ -281,6 +285,17 @@ public final class NvimCore {
     }
 
     /**
+     * Fresh insert cursor from the latest mode poll, or null when the latest
+     * polled mode was not insert. Redraw-only mode events cannot manufacture
+     * a fresh value, so callers must wait for the poll rather than use a stale
+     * normal-mode caret.
+     */
+    public NvimSession.CursorPosition polledInsertCursor() {
+        return NvimMode.fromNvim(polledRawMode) == NvimMode.INSERT
+                ? polledCursor : null;
+    }
+
+    /**
      * Polls nvim_get_mode (api-fast, non-deferred) and updates mode +
      * cmdline state. Runs on the core executor. Polling (not the
      * mode_change redraw event) is the primary mode source for now —
@@ -310,6 +325,11 @@ public final class NvimCore {
                     } else if (wasOpen) {
                         cmdlineText = "";
                     }
+                    // Cache the cursor BEFORE mode listeners/afterSync run:
+                    // insert entry must hand off this exact position, not the
+                    // host's stale normal-mode caret (a/A/I/gi/o/c/...).
+                    polledCursor = s.cursorPosition();
+                    polledRawMode = modeStr;
                     setMode(NvimMode.fromNvim(modeStr), modeStr);
                     keysForwardedHook.run(); // cursor re-sync after forwarded keys
                     if (cmdlineOpen || wasOpen) {

@@ -1,5 +1,89 @@
 # Implementation changelog
 
+## 2026-12-12 — AGENTS.md requires a blast-radius audit for every bug
+
+At maintainer request, added a hard rule that every reported bug must trigger
+a search for other paths affected by the same root cause rather than an
+isolated symptom-only patch. Related commands, modes, event paths, and
+orderings should be checked, adjacent regression coverage added where
+practical, and any related cases deliberately left unfixed documented.
+
+## 2026-12-12 — M5.30: general insert-entry caret handoff (a/A + audit)
+
+User report: `a` behaved like `i`; `A` was affected by the same bug. The
+cause was not append translation: onModeChanged(INSERT) pushed DBeaver's old
+normal-mode caret into nvim after nvim had already reached its append
+position. The initial a/A-specific preparation was replaced during audit by
+a general fix.
+
+NvimCore.pollMode now reads cursorPosition BEFORE setMode notifies listeners,
+and exposes it only as polledInsertCursor when the matching polled mode is
+insert. EditorVimBinding marks insertEntryPending, then applies that exact
+cursor to the native host caret (or materializes its virtual coladd) without
+pushing the stale position back. If redraw announces insert before the poll,
+or o/O/change document events have not made the host row/col valid yet, the
+next insert key is forwarded to nvim instead of typed at a stale/clamped host
+offset; afterSync/key handling completes the handoff once ready.
+
+This command-independent path covers i/a/A/I/gI/gi/o/O, change/substitute
+commands, visual/custom mappings entering insert, and virtual a/A semantics
+(a advances coladd, A returns to real EOL). NvimCoreTest asserts a produces a
+fresh cached col=1 on abc; NvimIntegrationTest covers virtual a/A. All 6
+suites pass. Separate existing limitation: R/replace is aggregated with
+insert and native host typing still inserts rather than overwrites; Visual
+Block multi-line insertion semantics are not expanded by this fix.
+
+## 2026-12-12 — host Neovim and user configuration by default
+
+At maintainer request, dbeaver-nvim no longer injects pkgs.neovim through
+runtimePackages in either the package or overlay. The wrapper still inherits
+the host PATH, so the default executable name `nvim` resolves to the host
+installation; an absolute executable remains available in preferences. The
+generic dbeaverWithPlugins runtimePackages argument remains for other uses.
+
+Also reversed the former --clean default because it independently skipped the
+host init.lua/plugins/shada even after the binary was corrected. The preference
+default is now nvimClean=false and the page explains that normal host config
+loads without it. --clean remains an isolation/troubleshooting checkbox.
+Existing explicitly saved user choices persist; anyone who saved clean=true
+must turn it off once. Low-level NvimSession/NvimCore clean defaults stay true
+for isolated headless tests, while the workbench NvimPlugin supplies the new
+preference default.
+
+Verified nix build, nix flake check, all 6 suites, bundle start/stop, and
+`nix-store -q --references ./result` containing no Neovim path. README, PLAN,
+MILESTONES, and RESEARCH are current.
+
+## 2026-12-12 — M5.29: normal/Visual Block virtualedit + native-insert materialization
+
+Implemented the maintainer-selected hybrid for :h virtualedit. Neovim keeps
+virtual displacement separate from its real byte column (winsaveview coladd /
+getpos off), but the integration previously discarded it and clamped every
+cursor to EOL. NvimSession.cursorPosition now returns row, real col, and
+coladd together; normal and visual rendering consume all three.
+
+- NORMAL/all and onemore: paint the fake cursor at its real location plus
+  coladd screen columns, including horizontal reveal. Ordinary coladd=0
+  behavior is unchanged.
+- VISUAL BLOCK block/all: preserve both endpoints' coladd values and extend
+  the painted rectangle through virtual cells. Clicks beyond EOL are mapped
+  to setpos(real EOL, coladd) only when the current mode's option allows it
+  (all, or block in Visual Block).
+- INSERT: on entry from a beyond-EOL virtual position, append exactly the
+  missing spaces, place the native caret at the target, and push the delta
+  before the final cursor. The operation is re-entrant-safe and does not
+  duplicate spaces if nvim already materialized them. Otherwise insert keeps
+  the existing native typing/content assist; virtualedit=insert movement is
+  intentionally not emulated.
+- Stale cursor pulls queued before i/a/c are now ignored if they complete in
+  insert mode, preventing them from repainting the virtual position over the
+  new native caret.
+
+Real-nvim tests verify abc with col=3/coladd=2, space materialization then
+native X producing `abc  X`, and Visual Block on a one-character line. All 6
+suites pass. README, PLAN, MILESTONES, and RESEARCH document support and the
+native-insert boundary.
+
 ## 2026-12-12 — M5.28: exact Neovim wheel viewport semantics
 
 Follow-up to M5.27: valid wheel input worked, but SWT still scrolled

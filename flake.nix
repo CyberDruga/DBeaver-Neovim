@@ -39,13 +39,15 @@
         };
     in
     {
+      # Do not inject pkgs.neovim: the wrapper inherits the host PATH, so the
+      # default executable "nvim" and the user's normal configuration belong
+      # to the host installation. An absolute executable remains a preference.
       overlays.default = final: prev: {
         dbeaverWithPlugins = args: final.callPackage ./dbeaver-with-plugins.nix args;
         dbeaver-nvim = final.callPackage ./dbeaver-with-plugins.nix {
           dbeaver = final.dbeaver-bin;
           plugins = [ (dbeaverNvimPlugin final) ];
           autostart = true;
-          runtimePackages = [ final.neovim ];
         };
       };
 
@@ -62,7 +64,6 @@
             dbeaver = pkgs.dbeaver-bin;
             plugins = [ pluginJar ];
             autostart = true;
-            runtimePackages = [ pkgs.neovim ];
           };
         in
         {

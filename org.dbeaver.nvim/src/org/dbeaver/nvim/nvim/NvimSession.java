@@ -36,6 +36,9 @@ public final class NvimSession implements AutoCloseable {
     private final Process process;
     private final long channel;
 
+    /** Cursor position including virtualedit's screen-column displacement. */
+    public record CursorPosition(int row1, int col, int colAdd) { }
+
     /**
      * Spawns and handshakes. Blocking; intended to be called off the UI thread.
      *
@@ -285,6 +288,23 @@ public final class NvimSession implements AutoCloseable {
 
     public void setCurrentBuf(long buf) throws IOException, InterruptedException {
         call("nvim_set_current_buf", buf);
+    }
+
+    /**
+     * Reads the cursor without losing virtualedit's coladd. The API byte
+     * column stops at the real character/EOL; winsaveview().coladd is the
+     * displacement in screen columns from that character (:h getpos()).
+     * Blocking: call on the session executor, never the SWT UI thread.
+     */
+    public CursorPosition cursorPosition() throws IOException, InterruptedException {
+        Object[] cur = (Object[]) call("nvim_win_get_cursor", 0L);
+        int colAdd = 0;
+        if (eval("winsaveview()") instanceof Map<?, ?> view
+                && view.get("coladd") instanceof Number n) {
+            colAdd = n.intValue();
+        }
+        return new CursorPosition(((Number) cur[0]).intValue(),
+                ((Number) cur[1]).intValue(), colAdd);
     }
 
     /** Resizes the attached UI grid to the editor's visible rows/cols. */
